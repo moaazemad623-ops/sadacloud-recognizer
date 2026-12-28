@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: sadacloud-recognizer
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: MAX_PLAYLIST_TRACKS
+        value: "10"
