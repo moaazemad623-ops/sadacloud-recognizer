@@ -3,7 +3,7 @@ from pathlib import Path
 import time
 from typing import Any
 
-from .audio_utils import convert_to_wav, decode_audio_to_pcm
+from .audio_utils import convert_to_wav, decode_audio_to_pcm, get_audio_duration
 from .config import (
     LOCAL_MATCH_MIN_ALIGNED,
     LOCAL_MATCH_MIN_COHERENCE,
@@ -212,19 +212,43 @@ async def run_hybrid_recognition(
             "soundcloud_results": [],
         }
 
-    # --- STEP 2: ShazamIO Recognition + SoundCloud Search ---
+    # --- STEP 2: ShazamIO Recognition (Multi-Segment) + SoundCloud Search ---
     shazam_track: dict[str, Any] | None = None
     shazam_error = ""
-    try:
-        wav_path = work_dir / "shazam_clip.wav"
-        await asyncio.to_thread(
-            convert_to_wav, audio_path, wav_path, SHAZAM_CLIP_MAX_SEC, 44100
-        )
-        shazam_track = await recognize_with_shazam(wav_path)
-    except asyncio.TimeoutError:
-        shazam_error = "انتهت مهلة الاتصال بـ Shazam."
-    except Exception as exc:
-        shazam_error = f"تعذر الاتصال بـ Shazam ({exc.__class__.__name__})."
+    total_media_dur = await asyncio.to_thread(get_audio_duration, audio_path)
+    if total_media_dur <= 0:
+        total_media_dur = clip_duration_sec
+
+    # Try start (0s), and if needed, middle & late segments for longer videos/clips
+    offsets_to_try: list[float] = [0.0]
+    if total_media_dur >= 20.0:
+        offsets_to_try.append(round(max(8.0, total_media_dur * 0.45 - 6.0), 1))
+    if total_media_dur >= 42.0:
+        offsets_to_try.append(round(max(20.0, total_media_dur * 0.78 - 6.0), 1))
+
+    matched_segment_offset = 0.0
+    for idx, seg_start in enumerate(offsets_to_try):
+        try:
+            wav_path = work_dir / f"shazam_clip_{idx}.wav"
+            await asyncio.to_thread(
+                convert_to_wav,
+                audio_path,
+                wav_path,
+                SHAZAM_CLIP_MAX_SEC,
+                44100,
+                seg_start,
+            )
+            shazam_track = await recognize_with_shazam(wav_path)
+            if shazam_track:
+                matched_segment_offset = seg_start
+                break
+        except asyncio.TimeoutError:
+            shazam_error = "انتهت مهلة الاتصال بـ Shazam."
+            break
+        except Exception as exc:
+            shazam_error = f"تعذر الاتصال بـ Shazam ({exc.__class__.__name__})."
+            if idx == 0:
+                break
 
     if not shazam_track:
         steps.append(

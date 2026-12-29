@@ -53,6 +53,7 @@ def convert_to_wav(
     output_path: str | Path,
     max_duration: float = 18.0,
     sample_rate: int = 44100,
+    start_sec: float = 0.0,
 ) -> Path:
     """Convert any browser-recorded or uploaded audio clip to clean 16-bit PCM WAV."""
     out = Path(output_path)
@@ -63,18 +64,24 @@ def convert_to_wav(
         "-nostdin",
         "-v",
         "error",
-        "-i",
-        str(input_path),
-        "-t",
-        str(max_duration),
-        "-ac",
-        "1",
-        "-ar",
-        str(sample_rate),
-        "-acodec",
-        "pcm_s16le",
-        str(out),
     ]
+    if start_sec > 0:
+        cmd.extend(["-ss", f"{start_sec:.2f}"])
+    cmd.extend(
+        [
+            "-i",
+            str(input_path),
+            "-t",
+            str(max_duration),
+            "-ac",
+            "1",
+            "-ar",
+            str(sample_rate),
+            "-acodec",
+            "pcm_s16le",
+            str(out),
+        ]
+    )
     proc = subprocess.run(cmd, capture_output=True, check=False)
     if proc.returncode != 0 or not out.exists() or out.stat().st_size == 0:
         stderr = proc.stderr.decode("utf-8", errors="ignore").strip()
