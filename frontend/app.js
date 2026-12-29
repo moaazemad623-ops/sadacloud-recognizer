@@ -389,7 +389,7 @@
     const confidencePct = Math.round((Number(tr.confidence) || 0) * 100);
     const cover = safeUrl(tr.artwork_url) || DEFAULT_COVER;
     const scUrl = safeUrl(tr.soundcloud_url);
-    const shazamUrl = safeUrl(tr.shazam_url);
+    const quranUrl = safeUrl(tr.quran_url);
     const scResults = Array.isArray(data.soundcloud_results) ? data.soundcloud_results : [];
 
     const statsParts = [];
@@ -403,17 +403,11 @@
     if (tr.duration_sec > 0) {
       statsParts.push(`<span>المدة: <strong class="mono">${formatDuration(tr.duration_sec)}</strong></span>`);
     }
-    if (tr.genre) {
-      statsParts.push(`<span>${escapeHtml(tr.genre)}</span>`);
-    }
-    if (tr.year) {
-      statsParts.push(`<span class="mono">${escapeHtml(tr.year)}</span>`);
-    }
 
     const scRowsHtml = scResults.length
       ? `
         <div class="sc-matches">
-          <h4>${isLocal ? "نتائج قريبة / مطابقة" : "نتائج على SoundCloud"}</h4>
+          <h4>${isLocal ? "نتائج قريبة / مطابقة" : "تلاوات للسورة على SoundCloud"}</h4>
           ${scResults
             .map((item) => {
               const itemUrl = safeUrl(item.soundcloud_url);
@@ -456,23 +450,23 @@
           <img class="result-cover" src="${cover}" alt="${escapeHtml(tr.title)}" onerror="this.src='${DEFAULT_COVER}'" />
           <div class="result-meta">
             <span class="method-tag ${isLocal ? "is-local" : "is-shazam"}">
-              ${isLocal ? "بصمة صوتية محلية" : "Shazam + SoundCloud"}
+              ${isLocal ? "بصمة صوتية محلية" : "تعرّف تلقائي على الآية"}
             </span>
             <h3 class="result-title">${escapeHtml(tr.title)}</h3>
-            <p class="result-artist">${escapeHtml(tr.artist || "فنان غير محدد")}</p>
+            <p class="result-artist">${escapeHtml(tr.artist || "تلاوة قرآنية")}</p>
             <div class="result-stats">${statsParts.join("")}</div>
             <div class="confidence-bar" aria-label="نسبة الثقة ${confidencePct}%">
               <div class="confidence-fill ${isLocal ? "is-local" : ""}" style="width:${confidencePct}%"></div>
             </div>
             <div class="result-actions">
               ${
-                scUrl
-                  ? `<a class="btn-primary" href="${scUrl}" target="_blank" rel="noopener noreferrer">فتح على SoundCloud ↗</a>`
-                  : `<span class="control-label">لم نجد رابط SoundCloud مباشر</span>`
+                quranUrl
+                  ? `<a class="btn-primary" href="${quranUrl}" target="_blank" rel="noopener noreferrer">قراءة الآية على Quran.com ↗</a>`
+                  : ""
               }
               ${
-                shazamUrl
-                  ? `<a class="btn-secondary" href="${shazamUrl}" target="_blank" rel="noopener noreferrer">عرض على Shazam</a>`
+                scUrl
+                  ? `<a class="${quranUrl ? "btn-secondary" : "btn-primary"}" href="${scUrl}" target="_blank" rel="noopener noreferrer">استماع على SoundCloud ↗</a>`
                   : ""
               }
               ${

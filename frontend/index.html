@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>صدى كلاود — التعرف الصوتي المدمج على SoundCloud</title>
+  <title>صدى القرآن — مُعرّف تلاوات القرآن الكريم</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ff5a1f'/%3E%3Crect x='5' y='13' width='3' height='7' rx='1.5' fill='%23140a05'/%3E%3Crect x='10' y='9' width='3' height='15' rx='1.5' fill='%23140a05'/%3E%3Crect x='15' y='5' width='3' height='22' rx='1.5' fill='%23140a05'/%3E%3Crect x='20' y='10' width='3' height='13' rx='1.5' fill='%23140a05'/%3E%3Crect x='25' y='13' width='2.5' height='7' rx='1.25' fill='%23140a05'/%3E%3C/svg%3E" />
   <meta
     name="description"
-    content="أداة عربية ذكية للتعرف على المقاطع الصوتية وإيجادها على SoundCloud بالدمج بين البصمة الصوتية المحلية و Shazam."
+    content="أداة عربية ذكية للتعرف على تلاوات القرآن الكريم (السورة، الآية، والقارئ) بالدمج بين البصمة الصوتية المحلية والتعرف الصوتي على الآيات."
   />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -31,8 +31,8 @@
           </svg>
         </span>
         <span class="brand-text">
-          <strong>صدى كلاود</strong>
-          <small>بصمة محلية · Shazam · SoundCloud</small>
+          <strong>صدى القرآن</strong>
+          <small>بصمة القراء · تعرّف الآيات · SoundCloud</small>
         </span>
       </a>
 
@@ -55,7 +55,7 @@
           aria-selected="false"
           data-view="library"
         >
-          مكتبة البصمات
+          مكتبة التلاوات
           <span class="tab-count" id="nav-track-count">0</span>
         </button>
         <button
@@ -76,9 +76,9 @@
       <section id="view-identify" class="view is-active" aria-labelledby="identify-heading">
         <div class="identify-stage">
           <div class="hero-copy">
-            <h1 id="identify-heading">اسمع المقطع، اعرف التراك على SoundCloud</h1>
+            <h1 id="identify-heading">اسمع التلاوة، اعرف السورة والآية والقارئ</h1>
             <p class="hero-sub">
-              بيبدأ يدوّر في بصماتك المحلية للريمكسات والتراكات الحصرية، ولو ملقاش تطابق بيكمل تلقائي بـ Shazam ويجيبلك رابط SoundCloud.
+              بيبدأ يطابق التلاوة في مكتبة البصمات المحلية لتحديد القارئ والثانية الدقيقة، ولو مش محفوظة بيتعرف تلقائياً على السورة والآية ونصها الكامل.
             </p>
           </div>
 
@@ -89,8 +89,8 @@
             <button type="button" class="mode-btn" data-mode="local" id="mode-local">
               البصمة المحلية فقط
             </button>
-            <button type="button" class="mode-btn" data-mode="shazam" id="mode-shazam">
-              Shazam + SoundCloud
+            <button type="button" class="mode-btn" data-mode="quran" id="mode-shazam">
+              تعرّف الآية تلقائياً
             </button>
           </div>
 

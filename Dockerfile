@@ -4,7 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PORT=8765
 
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg flac \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -15,9 +15,8 @@ RUN pip install --no-cache-dir --upgrade pip \
 
 COPY backend ./backend
 COPY frontend ./frontend
+COPY data/quran_clean.json ./data/quran_clean.json
 COPY run_bot.py start_all.py ./
-
-RUN mkdir -p /app/data
 
 EXPOSE 8765
 

@@ -9,11 +9,10 @@ from .config import (
     LOCAL_MATCH_MIN_COHERENCE,
     LOCAL_MATCH_MIN_CONFIDENCE,
     SAMPLE_RATE,
-    SHAZAM_CLIP_MAX_SEC,
 )
 from .database import FingerprintDB
 from .fingerprint import align_matches, generate_fingerprints
-from .shazam_service import recognize_with_shazam
+from .quran_service import match_quran_ayah, transcribe_arabic_wav
 from .soundcloud_service import search_soundcloud
 
 
@@ -26,15 +25,17 @@ async def run_hybrid_recognition(
     mode: str = "hybrid",
 ) -> dict[str, Any]:
     """
-    Hybrid audio recognition pipeline:
-      1. Local constellation Audio Fingerprinting against indexed SoundCloud/custom tracks
-      2. ShazamIO fallback recognition + automatic SoundCloud track lookup
+    Hybrid Quran Recitation Recognition Pipeline:
+      1. Local constellation Audio Fingerprinting (identifies exact Reciter + Surah + timestamp)
+      2. Arabic Speech Recognition + Fuzzy Quran Ayah Matching (works for ANY reciter)
     """
     started = time.perf_counter()
     steps: list[dict[str, str]] = []
-    mode = mode if mode in ("hybrid", "local", "shazam") else "hybrid"
+    # Accept legacy "shazam" value cleanly as "quran"
+    if mode == "shazam":
+        mode = "quran"
+    mode = mode if mode in ("hybrid", "local", "quran") else "hybrid"
 
-    # Decode clip once for duration sanity and optional local fingerprinting
     samples = await asyncio.to_thread(decode_audio_to_pcm, audio_path, SAMPLE_RATE, 30.0)
     clip_duration_sec = round(float(samples.size / SAMPLE_RATE), 1)
     if clip_duration_sec < 1.0:
@@ -49,7 +50,7 @@ async def run_hybrid_recognition(
             "soundcloud_results": [],
         }
 
-    # --- STEP 1: Local Audio Fingerprinting ---
+    # --- STEP 1: Local Audio Fingerprinting (Exact Reciter + Timestamp) ---
     local_best_info: dict[str, Any] | None = None
     if mode in ("hybrid", "local"):
         stats = db.get_stats()
@@ -58,7 +59,7 @@ async def run_hybrid_recognition(
                 {
                     "step": "local_fingerprint",
                     "status": "skipped",
-                    "detail": "مكتبة البصمات المحلية فاضية حالياً — أضف تراكات أو بلاي ليست من SoundCloud لتفعيل المطابقة المحلية.",
+                    "detail": "مكتبة البصمات المحلية فاضية حالياً — أضف تلاوات لقراءك المفضلين لتحديد القارئ والثانية تلقائياً.",
                 }
             )
         else:
@@ -84,13 +85,12 @@ async def run_hybrid_recognition(
                             "step": "local_fingerprint",
                             "status": "matched",
                             "detail": (
-                                f"تم التطابق محلياً بنسبة {int(top.confidence * 100)}% "
-                                f"({top.aligned_hashes} بصمة متطابقة زمنياً من {len(q_hashes)})."
+                                f"تم تطابق التلاوة محلياً بنسبة {int(top.confidence * 100)}% "
+                                f"({top.aligned_hashes} بصمة متطابقة زمنياً)."
                             ),
                         }
                     )
 
-                    # Also assemble runner-up local matches if any
                     alternatives = []
                     for m in matches[1:]:
                         tr = track_map.get(m.track_id)
@@ -108,43 +108,13 @@ async def run_hybrid_recognition(
                                 }
                             )
 
-                    # If local track has no SoundCloud URL, run a quick SoundCloud search for convenience
-                    sc_results = list(alternatives)
-                    if not top_track["soundcloud_url"]:
-                        try:
-                            found = await asyncio.to_thread(
-                                search_soundcloud,
-                                f"{top_track['artist']} {top_track['title']}".strip(),
-                                4,
-                                rank_title=top_track["title"],
-                                rank_artist=top_track["artist"],
-                            )
-                            sc_results.extend(found)
-                            steps.append(
-                                {
-                                    "step": "soundcloud_lookup",
-                                    "status": "ok" if found else "miss",
-                                    "detail": (
-                                        f"تم إيجاد {len(found)} نتيجة مطابقة على SoundCloud."
-                                        if found
-                                        else "مفيش نتائج مباشرة على SoundCloud."
-                                    ),
-                                }
-                            )
-                        except Exception:
-                            pass
-
-                    primary_url = top_track["soundcloud_url"] or (
-                        sc_results[0]["soundcloud_url"] if sc_results else ""
-                    )
-
                     db.add_history(
                         query_name=query_name,
                         matched=True,
                         method="local_fingerprint",
                         title=top_track["title"],
                         artist=top_track["artist"],
-                        soundcloud_url=primary_url,
+                        soundcloud_url=top_track["soundcloud_url"],
                         artwork_url=top_track["artwork_url"],
                         confidence=top.confidence,
                         offset_sec=top.offset_sec,
@@ -160,7 +130,7 @@ async def run_hybrid_recognition(
                             "id": top_track["id"],
                             "title": top_track["title"],
                             "artist": top_track["artist"],
-                            "soundcloud_url": primary_url,
+                            "soundcloud_url": top_track["soundcloud_url"],
                             "artwork_url": top_track["artwork_url"],
                             "duration_sec": top_track["duration_sec"],
                             "confidence": top.confidence,
@@ -170,7 +140,7 @@ async def run_hybrid_recognition(
                             "offset_sec": top.offset_sec,
                             "source_type": top_track["source_type"],
                         },
-                        "soundcloud_results": sc_results,
+                        "soundcloud_results": alternatives,
                         "pipeline_steps": steps,
                     }
 
@@ -183,8 +153,7 @@ async def run_hybrid_recognition(
                         "step": "local_fingerprint",
                         "status": "miss",
                         "detail": (
-                            f"مفيش تطابق قوي محلياً (أعلى نتيجة: {top.aligned_hashes} بصمة متطابقة، "
-                            f"ثقة {int(top.confidence * 100)}%)."
+                            f"مفيش تطابق قوي في المكتبة المحلية (أعلى نتيجة: {top.aligned_hashes} بصمة)."
                         ),
                     }
                 )
@@ -197,7 +166,6 @@ async def run_hybrid_recognition(
                     }
                 )
 
-    # If user requested local-only mode, stop here
     if mode == "local":
         db.add_history(query_name=query_name, matched=False, method="local_fingerprint")
         return {
@@ -206,58 +174,60 @@ async def run_hybrid_recognition(
             "mode": mode,
             "clip_duration_sec": clip_duration_sec,
             "elapsed_ms": int((time.perf_counter() - started) * 1000),
-            "message": "المقطع غير موجود في مكتبة البصمات المحلية. جرّب الوضع المدمج أو أضف التراك للمكتبة.",
+            "message": "التلاوة غير موجودة في مكتبة البصمات المحلية. جرّب الوضع المدمج للتعرف على السورة والآية تلقائياً.",
             "local_hint": local_best_info,
             "pipeline_steps": steps,
             "soundcloud_results": [],
         }
 
-    # --- STEP 2: ShazamIO Recognition (Multi-Segment) + SoundCloud Search ---
-    shazam_track: dict[str, Any] | None = None
-    shazam_error = ""
+    # --- STEP 2: Multi-Segment Arabic Speech Recognition + Quran Ayah Matching ---
     total_media_dur = await asyncio.to_thread(get_audio_duration, audio_path)
     if total_media_dur <= 0:
         total_media_dur = clip_duration_sec
 
-    # Try start (0s), and if needed, middle & late segments for longer videos/clips
     offsets_to_try: list[float] = [0.0]
     if total_media_dur >= 20.0:
         offsets_to_try.append(round(max(8.0, total_media_dur * 0.45 - 6.0), 1))
     if total_media_dur >= 42.0:
         offsets_to_try.append(round(max(20.0, total_media_dur * 0.78 - 6.0), 1))
 
-    matched_segment_offset = 0.0
+    quran_match: dict[str, Any] | None = None
+    last_transcript = ""
+    asr_error = ""
+
     for idx, seg_start in enumerate(offsets_to_try):
         try:
-            wav_path = work_dir / f"shazam_clip_{idx}.wav"
+            wav_path = work_dir / f"quran_clip_{idx}.wav"
             await asyncio.to_thread(
                 convert_to_wav,
                 audio_path,
                 wav_path,
-                SHAZAM_CLIP_MAX_SEC,
-                44100,
+                16.0,
+                16000,
                 seg_start,
             )
-            shazam_track = await recognize_with_shazam(wav_path)
-            if shazam_track:
-                matched_segment_offset = seg_start
-                break
-        except asyncio.TimeoutError:
-            shazam_error = "انتهت مهلة الاتصال بـ Shazam."
-            break
+            transcript = await asyncio.to_thread(transcribe_arabic_wav, wav_path)
+            if transcript:
+                last_transcript = transcript
+                matched = await asyncio.to_thread(match_quran_ayah, transcript)
+                if matched:
+                    quran_match = matched
+                    break
         except Exception as exc:
-            shazam_error = f"تعذر الاتصال بـ Shazam ({exc.__class__.__name__})."
+            asr_error = f"تعذر تحليل الصوت ({exc.__class__.__name__})."
             if idx == 0:
                 break
 
-    if not shazam_track:
-        steps.append(
-            {
-                "step": "shazam",
-                "status": "error" if shazam_error else "miss",
-                "detail": shazam_error or "Shazam مقدرش يتعرف على المقطع — قد يكون ريمكس حصري أو غير مشهور.",
-            }
+    if not quran_match:
+        detail = (
+            asr_error
+            or (
+                f"تم التقاط النص: «{last_transcript}» لكن لم يطابق آية بدقة كافية."
+                if last_transcript
+                else "لم يتم التقاط صوت تلاوة واضح — حاول تقليل الضوضاء أو إرسال مقطع أوضح."
+            )
         )
+        steps.append({"step": "quran_asr", "status": "error" if asr_error else "miss", "detail": detail})
         db.add_history(query_name=query_name, matched=False, method="none")
         return {
             "matched": False,
@@ -265,96 +235,78 @@ async def run_hybrid_recognition(
             "mode": mode,
             "clip_duration_sec": clip_duration_sec,
             "elapsed_ms": int((time.perf_counter() - started) * 1000),
-            "message": (
-                shazam_error
-                or "مقدرناش نتعرف على المقطع. لو هو ريمكس أو تراك حصري على SoundCloud، ضيف البلاي ليست بتاعته في «مكتبة البصمات» وهيتعرف عليه فوراً!"
-            ),
+            "message": detail,
             "pipeline_steps": steps,
             "soundcloud_results": [],
         }
 
     steps.append(
         {
-            "step": "shazam",
+            "step": "quran_asr",
             "status": "matched",
-            "detail": f"Shazam تعرّف على الأغنية: «{shazam_track['title']}» — {shazam_track['artist']}.",
+            "detail": (
+                f"تم التعرف على {quran_match['surah_name']} — الآية {quran_match['ayah_label']} "
+                f"(النص الملتقط: «{quran_match['transcribed_text']}»)."
+            ),
         }
     )
 
+    # Search SoundCloud for recitations of this Surah
     sc_results: list[dict[str, Any]] = []
-    clean_title = "".join(ch for ch in shazam_track["title"] if ch.isalnum() or ch.isspace() or ch in "-_").strip()
-    clean_artist = "".join(ch for ch in shazam_track["artist"] if ch.isalnum() or ch.isspace() or ch in "-_").strip()
-    sc_query = f"{clean_artist} {clean_title}".strip()
     try:
         sc_results = await asyncio.to_thread(
             search_soundcloud,
-            sc_query,
-            6,
-            rank_title=clean_title or shazam_track["title"],
-            rank_artist=clean_artist or shazam_track["artist"],
+            f"تلاوة {quran_match['surah_name']}",
+            5,
         )
-        if not sc_results and clean_title and clean_title != sc_query:
-            sc_results = await asyncio.to_thread(
-                search_soundcloud,
-                clean_title,
-                6,
-                rank_title=clean_title,
-                rank_artist=clean_artist,
-            )
         steps.append(
             {
                 "step": "soundcloud_lookup",
                 "status": "ok" if sc_results else "miss",
                 "detail": (
-                    f"تم العثور على {len(sc_results)} نتيجة مطابقة على SoundCloud."
+                    f"تم إيجاد {len(sc_results)} تلاوة للسورة على SoundCloud."
                     if sc_results
-                    else "الأغنية اتعرفت، لكن لم نجد تطابق مباشر في بحث SoundCloud."
+                    else "يمكنك قراءة الآية مباشرة على Quran.com."
                 ),
             }
         )
-    except Exception as exc:
-        steps.append(
-            {
-                "step": "soundcloud_lookup",
-                "status": "error",
-                "detail": f"تعذر البحث في SoundCloud مؤقتاً ({exc.__class__.__name__}).",
-            }
-        )
+    except Exception:
+        pass
 
-    top_sc = sc_results[0] if sc_results else None
-    primary_url = top_sc["soundcloud_url"] if top_sc else ""
-    artwork = shazam_track["artwork_url"] or (top_sc["artwork_url"] if top_sc else "")
-    match_conf = max(0.75, float(top_sc.get("match_score", 0.85))) if top_sc else 0.85
+    title_display = f"{quran_match['surah_name']} — الآية {quran_match['ayah_label']}"
+    primary_sc = sc_results[0]["soundcloud_url"] if sc_results else ""
 
     db.add_history(
         query_name=query_name,
         matched=True,
-        method="shazam_soundcloud",
-        title=shazam_track["title"],
-        artist=shazam_track["artist"],
-        soundcloud_url=primary_url,
-        artwork_url=artwork,
-        confidence=match_conf,
+        method="quran_asr",
+        title=title_display,
+        artist=quran_match["ayah_text"][:140],
+        soundcloud_url=primary_sc or quran_match["quran_url"],
+        artwork_url="",
+        confidence=quran_match["confidence"],
         offset_sec=0.0,
     )
 
     return {
         "matched": True,
-        "method": "shazam_soundcloud",
+        "method": "quran_asr",
         "mode": mode,
         "clip_duration_sec": clip_duration_sec,
         "elapsed_ms": int((time.perf_counter() - started) * 1000),
         "track": {
-            "title": shazam_track["title"],
-            "artist": shazam_track["artist"],
-            "soundcloud_url": primary_url,
-            "artwork_url": artwork,
-            "duration_sec": top_sc["duration_sec"] if top_sc else 0.0,
-            "genre": shazam_track.get("genre", ""),
-            "album": shazam_track.get("album", ""),
-            "year": shazam_track.get("year", ""),
-            "shazam_url": shazam_track.get("shazam_url", ""),
-            "confidence": round(match_conf, 3),
+            "title": title_display,
+            "artist": quran_match["ayah_text"],
+            "surah_number": quran_match["surah_number"],
+            "surah_name": quran_match["surah_name"],
+            "ayah_label": quran_match["ayah_label"],
+            "ayah_text": quran_match["ayah_text"],
+            "transcribed_text": quran_match["transcribed_text"],
+            "quran_url": quran_match["quran_url"],
+            "soundcloud_url": primary_sc,
+            "artwork_url": "",
+            "duration_sec": 0.0,
+            "confidence": quran_match["confidence"],
             "offset_sec": 0.0,
         },
         "soundcloud_results": sc_results,

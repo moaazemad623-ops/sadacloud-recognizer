@@ -47,9 +47,9 @@ SC_URL_PATTERN = re.compile(
 )
 
 MODE_LABELS = {
-    "hybrid": "مدمج (البصمة المحلية ← Shazam + SoundCloud)",
-    "local": "البصمة الصوتية المحلية فقط",
-    "shazam": "Shazam + SoundCloud فقط",
+    "hybrid": "مدمج (البصمة المحلية ← التعرف التلقائي على الآية)",
+    "local": "البصمة المحلية فقط (لتحديد القارئ والثانية)",
+    "quran": "التعرف التلقائي على السورة والآية فقط",
 }
 
 
@@ -111,7 +111,7 @@ def _index_file_sync(
     if len(fingerprints) < 15:
         raise ValueError("الملف الصوتي قصير أو صامت ولا يحتوي على بصمات كافية.")
     return db.add_track_with_fingerprints(
-        title=meta.get("title") or "تراك من SoundCloud",
+        title=meta.get("title") or "تلاوة قرآنية",
         artist=meta.get("artist") or "",
         soundcloud_url=meta.get("soundcloud_url") or "",
         artwork_url=meta.get("artwork_url") or "",
@@ -127,50 +127,58 @@ def format_recognition_message(
 ) -> tuple[str, InlineKeyboardMarkup | None, str]:
     """Build (HTML text, inline keyboard, artwork_url) from run_hybrid_recognition output."""
     if not result.get("matched"):
-        msg = result.get("message") or "مقدرناش نتعرف على المقطع ده."
+        msg = result.get("message") or "مقدرناش نتعرف على التلاوة في المقطع ده."
         lines = [
-            "<b>ملقيناش تطابق للمقطع ده</b>",
+            "<b>لم يتم التعرف على التلاوة</b>",
             "",
             _esc(msg),
             "",
-            "💡 لو هو ريمكس أو تراك حصري على SoundCloud، ابعتلي رابطه مباشرة عشان أحفظ بصمته.",
+            "💡 جرّب إرسال مقطع أوضح (بدون ضوضاء) لمدة 6–15 ثانية، أو أضف تلاوات القارئ عبر رابط SoundCloud لحفظ بصمته.",
         ]
         return "\n".join(lines), None, ""
 
     tr = result.get("track") or {}
     is_local = result.get("method") == "local_fingerprint"
     conf_pct = int(round(float(tr.get("confidence") or 0.0) * 100))
-    method_label = "بصمة صوتية محلية" if is_local else "Shazam + SoundCloud"
     sc_url = (tr.get("soundcloud_url") or "").strip()
+    quran_url = (tr.get("quran_url") or "").strip()
     artwork_url = (tr.get("artwork_url") or "").strip()
     sc_results = result.get("soundcloud_results") or []
 
-    lines = [
-        f"<b>{_esc(tr.get('title') or 'بدون عنوان')}</b>",
-        f"🎤 {_esc(tr.get('artist') or 'فنان غير محدد')}",
-        "",
-        f"🔎 المصدر: <b>{method_label}</b>",
-        f"📊 نسبة الثقة: <code>{conf_pct}%</code>",
-    ]
-    if is_local and float(tr.get("offset_sec") or 0.0) > 0:
-        lines.append(f"⏱ المقطع بدأ عند: <code>{_format_duration(tr['offset_sec'])}</code>")
-    if float(tr.get("duration_sec") or 0.0) > 0:
-        lines.append(f"⏳ المدة: <code>{_format_duration(tr['duration_sec'])}</code>")
-    if is_local and tr.get("aligned_hashes"):
-        lines.append(f"🧩 بصمات متطابقة: <code>{int(tr['aligned_hashes'])}</code>")
-    if tr.get("genre"):
-        lines.append(f"🎵 التصنيف: {_esc(tr['genre'])}")
-    if tr.get("year"):
-        lines.append(f"📅 السنة: <code>{_esc(tr['year'])}</code>")
+    if is_local:
+        lines = [
+            f"📖 <b>{_esc(tr.get('title') or 'تلاوة محفوظة')}</b>",
+            f"🎙 القارئ / المصدر: {_esc(tr.get('artist') or 'غير محدد')}",
+            "",
+            "🔎 المطابقة: <b>بصمة صوتية محلية</b>",
+            f"📊 نسبة الثقة: <code>{conf_pct}%</code>",
+        ]
+        if float(tr.get("offset_sec") or 0.0) > 0:
+            lines.append(f"⏱ المقطع بدأ عند: <code>{_format_duration(tr['offset_sec'])}</code>")
+        if float(tr.get("duration_sec") or 0.0) > 0:
+            lines.append(f"⏳ المدة: <code>{_format_duration(tr['duration_sec'])}</code>")
+        if tr.get("aligned_hashes"):
+            lines.append(f"🧩 بصمات متطابقة: <code>{int(tr['aligned_hashes'])}</code>")
+    else:
+        ayah_text = tr.get("ayah_text") or tr.get("artist") or ""
+        lines = [
+            f"📖 <b>{_esc(tr.get('title') or 'تلاوة قرآنية')}</b>",
+            "",
+            f"﴿ {_esc(ayah_text)} ﴾",
+            "",
+            "🔎 المصدر: <b>التعرّف التلقائي على الآية</b>",
+            f"📊 نسبة التطابق: <code>{conf_pct}%</code>",
+        ]
+        if tr.get("transcribed_text"):
+            lines.append(f"🗣 النص الملتقط: <i>{_esc(tr['transcribed_text'])}</i>")
 
-    # Show up to 3 extra SoundCloud results if available
     extra_sc = [
         item for item in sc_results
         if item.get("soundcloud_url") and item.get("soundcloud_url") != sc_url
     ][:3]
     if extra_sc:
         lines.append("")
-        lines.append("<b>نتائج تانية على SoundCloud:</b>")
+        lines.append("<b>تلاوات للسورة على SoundCloud:</b>")
         for idx, item in enumerate(extra_sc, start=1):
             dur = f" ({_format_duration(item['duration_sec'])})" if item.get("duration_sec") else ""
             lines.append(
@@ -178,16 +186,13 @@ def format_recognition_message(
             )
 
     buttons: list[list[InlineKeyboardButton]] = []
+    if quran_url:
+        buttons.append([InlineKeyboardButton("📖 قراءة الآية والتفسير على Quran.com ↗", url=quran_url)])
     if sc_url:
-        buttons.append([InlineKeyboardButton("فتح على SoundCloud ↗", url=sc_url)])
-    action_row: list[InlineKeyboardButton] = []
+        buttons.append([InlineKeyboardButton("🎧 استماع للتلاوة على SoundCloud ↗", url=sc_url)])
     if sc_url and not is_local:
         key = url_store.put(sc_url)
-        action_row.append(InlineKeyboardButton("💾 احفظ بصمته محلياً", callback_data=f"idx:{key}"))
-    if tr.get("shazam_url"):
-        action_row.append(InlineKeyboardButton("عرض على Shazam", url=tr["shazam_url"]))
-    if action_row:
-        buttons.append(action_row)
+        buttons.append([InlineKeyboardButton("💾 احفظ بصمة التلاوة محلياً", callback_data=f"idx:{key}")])
 
     markup = InlineKeyboardMarkup(buttons) if buttons else None
     return "\n".join(lines), markup, artwork_url
@@ -215,18 +220,18 @@ def build_bot_application(
             return
         stats = database.get_stats()
         text = (
-            "أهلاً بيك في <b>صدى كلاود</b> 🎧\n\n"
-            "ابعتلي أي حاجة من دول وأنا أطلعلك اسم الأغنية على <b>SoundCloud</b>:\n"
-            "• 🎙 <b>ريكورد صوتي (Voice Note)</b> وانت مشغل الأغنية\n"
-            "• 🎵 <b>ملف صوت أو فيديو</b> (أو فيديو دائري)\n"
-            "• 🔗 <b>رابط تراك أو بلاي ليست من SoundCloud</b> عشان أحفظ بصمته وأعرفه حتى لو ريمكس حصري!\n\n"
+            "أهلاً بيك في <b>صدى القرآن</b> 📖\n\n"
+            "ابعتلي أي مقطع تلاوة من دول وأنا أطلعلك <b>اسم السورة ورقم الآية ونصها</b> وروابطها:\n"
+            "• 🎙 <b>ريكورد صوتي (Voice Note)</b> لتلاوة بتسمعها\n"
+            "• 🎥 <b>فيديو عادي أو فيديو دائري</b> فيه تلاوة قرآنية\n"
+            "• 🔗 <b>رابط تلاوة أو بلاي ليست من SoundCloud</b> لحفظ بصمة قارئ معيّن وتحديد اسمه والثانية الدقيقة تلقائياً\n\n"
             "<b>الأوامر السريعة:</b>\n"
             "/mode — تغيير وضع التعرف\n"
-            "/find اسم الأغنية — بحث مباشر في SoundCloud\n"
-            "/stats — إحصائيات مكتبة البصمات\n"
-            "/list — عرض التراكات المحفوظة\n"
-            "/del رقم — حذف تراك من المكتبة\n\n"
-            f"📦 محفوظ حالياً: <code>{stats['track_count']}</code> تراك "
+            "/find اسم السورة أو القارئ — بحث تلاوات على SoundCloud\n"
+            "/stats — إحصائيات مكتبة التلاوات\n"
+            "/list — عرض التلاوات المحفوظة\n"
+            "/del رقم — حذف تلاوة من المكتبة\n\n"
+            f"📦 محفوظ حالياً: <code>{stats['track_count']}</code> تلاوة "
             f"(<code>{stats['total_fingerprints']:,}</code> بصمة)."
         )
         await update.effective_message.reply_text(
@@ -249,20 +254,20 @@ def build_bot_application(
                 ],
                 [
                     InlineKeyboardButton(
-                        f"{'✅ ' if cur == 'local' else ''}البصمة المحلية فقط",
+                        f"{'✅ ' if cur == 'local' else ''}البصمة المحلية فقط (للقارئ)",
                         callback_data="mode:local",
                     )
                 ],
                 [
                     InlineKeyboardButton(
-                        f"{'✅ ' if cur == 'shazam' else ''}Shazam + SoundCloud فقط",
-                        callback_data="mode:shazam",
+                        f"{'✅ ' if cur == 'quran' else ''}التعرف التلقائي على الآية فقط",
+                        callback_data="mode:quran",
                     )
                 ],
             ]
         )
         await update.effective_message.reply_text(
-            f"الوضع الحالي:\n<b>{_esc(MODE_LABELS[cur])}</b>\n\nاختار الوضع اللي يناسبك:",
+            f"الوضع الحالي:\n<b>{_esc(MODE_LABELS.get(cur, MODE_LABELS['hybrid']))}</b>\n\nاختار الوضع اللي يناسبك:",
             parse_mode=ParseMode.HTML,
             reply_markup=keyboard,
         )
@@ -272,8 +277,8 @@ def build_bot_application(
             return
         stats = database.get_stats()
         text = (
-            "<b>📊 إحصائيات مكتبة البصمات</b>\n\n"
-            f"• عدد التراكات: <code>{stats['track_count']}</code>\n"
+            "<b>📊 إحصائيات مكتبة التلاوات</b>\n\n"
+            f"• عدد التلاوات المحفوظة: <code>{stats['track_count']}</code>\n"
             f"• إجمالي البصمات: <code>{stats['total_fingerprints']:,}</code>\n"
             f"• إجمالي المدة المفهرسة: <code>{_format_duration(stats['total_duration_sec'])}</code>\n"
             f"• عدد عمليات التعرف المسجّلة: <code>{stats['history_count']}</code>"
@@ -286,10 +291,10 @@ def build_bot_application(
         tracks = database.list_tracks()
         if not tracks:
             await update.effective_message.reply_text(
-                "المكتبة لسه فاضية. ابعتلي رابط تراك أو بلاي ليست من SoundCloud عشان أضيفه!"
+                "المكتبة لسه فاضية. تقدر تبعت أي فيديو/صوت للتعرف التلقائي على الآية فوراً، أو تبعت رابط تلاوة من SoundCloud لحفظ بصمة القارئ!"
             )
             return
-        lines = ["<b>🗂 آخر التراكات المفهرسة:</b>", ""]
+        lines = ["<b>🗂 آخر التلاوات المفهرسة:</b>", ""]
         for tr in tracks[:20]:
             title = _esc(tr["title"])
             if tr.get("soundcloud_url"):
@@ -300,8 +305,8 @@ def build_bot_application(
                 f"<code>#{tr['id']}</code> {name} — {_format_duration(tr['duration_sec'])}"
             )
         if len(tracks) > 20:
-            lines.append(f"\n… وفيه {len(tracks) - 20} تراك تانيين.")
-        lines.append("\nلحذف تراك ابعت: <code>/del رقم</code>")
+            lines.append(f"\n… وفيه {len(tracks) - 20} تلاوة تانية.")
+        lines.append("\nلحذف تلاوة ابعت: <code>/del رقم</code>")
         await update.effective_message.reply_text(
             "\n".join(lines),
             parse_mode=ParseMode.HTML,
@@ -316,27 +321,27 @@ def build_bot_application(
             return
         track_id = int(context.args[0])
         if database.delete_track(track_id):
-            await update.effective_message.reply_text(f"✅ تم حذف التراك رقم <code>#{track_id}</code> وبصماته.", parse_mode=ParseMode.HTML)
+            await update.effective_message.reply_text(f"✅ تم حذف التلاوة رقم <code>#{track_id}</code> وبصماتها.", parse_mode=ParseMode.HTML)
         else:
-            await update.effective_message.reply_text("ملقيتش تراك بالرقم ده.")
+            await update.effective_message.reply_text("ملقيتش تلاوة بالرقم ده.")
 
     async def cmd_find(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.effective_message:
             return
         query = " ".join(context.args or []).strip()
         if not query:
-            await update.effective_message.reply_text("اكتب اسم الأغنية بعد الأمر، مثلاً:\n<code>/find عمرو دياب تملي معاك</code>", parse_mode=ParseMode.HTML)
+            await update.effective_message.reply_text("اكتب اسم السورة أو القارئ بعد الأمر، مثلاً:\n<code>/find المنشاوي سورة يوسف</code>", parse_mode=ParseMode.HTML)
             return
-        wait_msg = await update.effective_message.reply_text("🔎 جاري البحث في SoundCloud...")
+        wait_msg = await update.effective_message.reply_text("🔎 جاري البحث عن التلاوة في SoundCloud...")
         try:
-            results = await asyncio.to_thread(search_soundcloud, query, 5)
+            results = await asyncio.to_thread(search_soundcloud, f"تلاوة {query}", 5)
         except Exception as exc:
             await wait_msg.edit_text(f"تعذر البحث في SoundCloud: {exc.__class__.__name__}")
             return
         if not results:
             await wait_msg.edit_text("مفيش نتائج مطابقة على SoundCloud.")
             return
-        lines = [f"<b>نتائج البحث عن:</b> {_esc(query)}", ""]
+        lines = [f"<b>نتائج التلاوات عن:</b> {_esc(query)}", ""]
         buttons: list[list[InlineKeyboardButton]] = []
         for idx, item in enumerate(results, start=1):
             dur = _format_duration(item.get("duration_sec") or 0.0)
@@ -362,7 +367,7 @@ def build_bot_application(
         sc_url: str,
         max_tracks: int = 10,
     ) -> None:
-        status_msg = await message.reply_text("⏳ جاري قراءة الرابط من SoundCloud وبناء البصمة الصوتية...")
+        status_msg = await message.reply_text("⏳ جاري قراءة الرابط من SoundCloud وبناء البصمة الصوتية للتلاوة...")
         try:
             entries = await asyncio.to_thread(resolve_soundcloud_urls, sc_url, max_tracks)
         except Exception as exc:
@@ -370,7 +375,7 @@ def build_bot_application(
             return
 
         if not entries:
-            await status_msg.edit_text("ملقيناش تراكات داخل الرابط ده.")
+            await status_msg.edit_text("ملقيناش تلاوات داخل الرابط ده.")
             return
 
         indexed = 0
@@ -400,7 +405,7 @@ def build_bot_application(
 
         stats = database.get_stats()
         summary = [
-            f"✅ <b>خلصت الفهرسة!</b>",
+            "✅ <b>خلصت الفهرسة!</b>",
             f"• تمت إضافة: <code>{indexed}</code>",
         ]
         if skipped:
@@ -408,7 +413,7 @@ def build_bot_application(
         if failed_msgs:
             summary.append(f"• فشل: <code>{len(failed_msgs)}</code>")
             summary.extend(failed_msgs[:4])
-        summary.append(f"\n📦 إجمالي مكتبتك: <code>{stats['track_count']}</code> تراك.")
+        summary.append(f"\n📦 إجمالي مكتبتك: <code>{stats['track_count']}</code> تلاوة.")
         await status_msg.edit_text("\n".join(summary), parse_mode=ParseMode.HTML)
 
     async def cmd_add(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -416,7 +421,7 @@ def build_bot_application(
             return
         if not context.args:
             await update.effective_message.reply_text(
-                "ابعت الأمر بالشكل ده:\n<code>/add رابط_ساوند_كلاود</code>\nأو لبلاي ليست:\n<code>/add رابط_البلاي_ليست 15</code>",
+                "ابعت الأمر بالشكل ده:\n<code>/add رابط_ساوند_كلاود</code>\nأو لقائمة تلاوات:\n<code>/add رابط_القائمة 15</code>",
                 parse_mode=ParseMode.HTML,
             )
             return
@@ -462,13 +467,12 @@ def build_bot_application(
         if not media:
             return
 
-        # Filter out non-media documents gracefully
         if msg.document:
             mime = (msg.document.mime_type or "").lower()
             fname = (msg.document.file_name or "").lower()
             allowed_ext = (".mp3", ".wav", ".m4a", ".ogg", ".opus", ".webm", ".flac", ".aac", ".mp4", ".mov", ".mkv")
             if not (mime.startswith("audio/") or mime.startswith("video/") or fname.endswith(allowed_ext)):
-                await msg.reply_text("ابعتلي ملف صوت أو فيديو أو ريكورد صوتي عشان أتعرف عليه.")
+                await msg.reply_text("ابعتلي ملف صوت أو فيديو أو ريكورد لتلاوة قرآنية عشان أتعرف عليها.")
                 return
 
         file_size = getattr(media, "file_size", 0) or 0
@@ -477,9 +481,8 @@ def build_bot_application(
             return
 
         await context.bot.send_chat_action(chat_id=msg.chat_id, action=ChatAction.TYPING)
-        wait_msg = await msg.reply_text("🎧 جاري الاستماع وتحليل المقطع...")
+        wait_msg = await msg.reply_text("📖 جاري الاستماع والتعرف على السورة والآية...")
 
-        # Pick appropriate filename extension
         orig_name = getattr(media, "file_name", None) or ""
         if msg.voice:
             ext = ".ogg"
@@ -530,7 +533,6 @@ def build_bot_application(
                 await wait_msg.delete()
                 return
             except Exception:
-                # Fall back to clean text edit if Telegram cannot download the artwork URL
                 pass
 
         await wait_msg.edit_text(
@@ -550,9 +552,9 @@ def build_bot_application(
             await _index_sc_url_with_status(msg, sc_url, max_tracks=max(1, min(max_tracks, 40)))
             return
         await msg.reply_text(
-            "🎙 ابعتلي <b>ريكورد صوتي</b> أو <b>ملف صوت</b> عشان أتعرف عليه، "
-            "أو ابعتلي <b>رابط SoundCloud</b> عشان أحفظ بصمته.\n"
-            "وللبحث بالاسم اكتب: <code>/find اسم الأغنية</code>",
+            "📖 ابعتلي <b>ريكورد صوتي</b> أو <b>فيديو فيه تلاوة</b> عشان أطلعلك السورة والآية، "
+            "أو ابعتلي <b>رابط تلاوة SoundCloud</b> لحفظ بصمة القارئ.\n"
+            "وللبحث بالاسم اكتب: <code>/find سورة يوسف</code>",
             parse_mode=ParseMode.HTML,
         )
 
@@ -584,5 +586,5 @@ def run_bot_polling() -> None:
         level=logging.INFO,
     )
     app = build_bot_application(token)
-    logger.info("Starting SadaCloud Telegram bot polling...")
+    logger.info("Starting SadaQuran Telegram bot polling...")
     app.run_polling(drop_pending_updates=True)
