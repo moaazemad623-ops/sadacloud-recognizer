@@ -258,15 +258,25 @@ async def run_hybrid_recognition(
     )
 
     sc_results: list[dict[str, Any]] = []
-    sc_query = f"{shazam_track['artist']} {shazam_track['title']}".strip()
+    clean_title = "".join(ch for ch in shazam_track["title"] if ch.isalnum() or ch.isspace() or ch in "-_").strip()
+    clean_artist = "".join(ch for ch in shazam_track["artist"] if ch.isalnum() or ch.isspace() or ch in "-_").strip()
+    sc_query = f"{clean_artist} {clean_title}".strip()
     try:
         sc_results = await asyncio.to_thread(
             search_soundcloud,
             sc_query,
             6,
-            rank_title=shazam_track["title"],
-            rank_artist=shazam_track["artist"],
+            rank_title=clean_title or shazam_track["title"],
+            rank_artist=clean_artist or shazam_track["artist"],
         )
+        if not sc_results and clean_title and clean_title != sc_query:
+            sc_results = await asyncio.to_thread(
+                search_soundcloud,
+                clean_title,
+                6,
+                rank_title=clean_title,
+                rank_artist=clean_artist,
+            )
         steps.append(
             {
                 "step": "soundcloud_lookup",
